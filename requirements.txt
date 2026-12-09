@@ -1,4 +1,5 @@
-epcis_event_hash_generator>=1.6.2
-fastapi>=0.63.0
-uvicorn>=0.13.4
-tinydb>=4.4.0
+epcis_event_hash_generator==1.9.3
+fastapi==0.166.0
+requests==2.32.5
+tinydb==4.9.0
+uvicorn==0.56.0

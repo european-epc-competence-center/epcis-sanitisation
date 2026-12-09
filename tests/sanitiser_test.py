@@ -1,8 +1,3 @@
-try:
-    from .context import epcis_sanitiser
-except ImportError:
-    from context import epcis_sanitiser  # noqa: F401
-
 from epcis_sanitiser import sanitiser
 
 from epcis_event_hash_generator import hash_generator
@@ -68,24 +63,18 @@ def test_type_parameters():
                    [
                        ('bizTransactionList', '',
                         [
-                            ('bizTransaction', 'urn:epc:id:gdti:0614141.00002.PO-123',
-                             [
-                                 ('type', 'urn:epcglobal:cbv:btt:po', [])
-                             ])
+                            (('type', 'urn:epcglobal:cbv:btt:po', []),
+                             ('bizTransaction', 'urn:epc:id:gdti:0614141.00002.PO-123', []))
                         ]),
                        ('destinationList', '',
                         [
-                            ('destination', 'urn:epc:id:pgln:0614141.00000',
-                             [
-                                 ('type', 'urn:epcglobal:cbv:sdt:owning_party', [])
-                             ])
+                            (('type', 'urn:epcglobal:cbv:sdt:owning_party', []),
+                             ('destination', 'urn:epc:id:pgln:0614141.00000', []))
                         ]),
                        ('sourceList', '',
                         [
-                            ('source', 'urn:epc:id:pgln:4012345.00000',
-                             [
-                                 ('type', 'somewhere', [])
-                             ])
+                            (('type', 'somewhere', []),
+                             ('source', 'urn:epc:id:pgln:4012345.00000', []))
                         ])
                    ]),
               ])
@@ -110,7 +99,7 @@ def test_type_parameters():
         'bizTransactionList': [
             'ni:///sha-256;2428dd1fddb2811d950320b732dda8f4be7312e02be14c2dfb8da9969085da38?type=urn:epcglobal:cbv:btt:po'  # noqa: E501
         ],
-        'eventId': 'ni:///sha-256;e869d45091834b775158e269ba07bed1acbc4f3fcc727a0106e34126f17b187e?ver=CBV2.0',  # noqa: E501
+        'eventId': hash_generator.epcis_hashes_from_events(events)[0],
     }
 
     sanitised = sanitiser.sanitise_events(

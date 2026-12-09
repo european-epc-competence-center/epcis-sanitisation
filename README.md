@@ -1,7 +1,7 @@
 # EPCIS Sanitisation Prototype
 
-[![Build Status](https://github.com/european-epc-competence-center/epcis-sanitisation/workflows/Unit%20Tests/badge.svg?v=42)](https://github.com/RalphTro/epcis-event-hash-generator/actions?query=workflow%3A%22Unit+Tests%22)
-[![Linter Status](https://github.com/european-epc-competence-center/epcis-sanitisation/workflows/Code%20Style/badge.svg)](https://github.com/RalphTro/epcis-event-hash-generator/actions?query=workflow%3A%22Code+Style%22)
+[![Tests](https://github.com/european-epc-competence-center/epcis-sanitisation/actions/workflows/test.yml/badge.svg)](https://github.com/european-epc-competence-center/epcis-sanitisation/actions/workflows/test.yml)
+[![Docker image](https://github.com/european-epc-competence-center/epcis-sanitisation/actions/workflows/docker.yml/badge.svg)](https://github.com/european-epc-competence-center/epcis-sanitisation/actions/workflows/docker.yml)
 
 This repository is part of a collaborative approach to solve the discovery problem and related read rights management of
 distributed EPCIS repositories. It hosts conceptual documents and prototypical implementations of tools to hide (
@@ -12,6 +12,14 @@ and perfectly data-owner privacy preserving read acces grants through a confiden
 
 The EPCIS document parsing and hashing functionality of this project is imported
 from https://github.com/RalphTro/epcis-event-hash-generator. See there for details.
+
+## Repository overview
+
+- `epcis_sanitiser/`: sanitisation algorithm (`sanitiser.py`), CLI (`__main__.py`) and discovery web service (`webservice.py`)
+- `dead_drop/`: dead drop web service, served by the discovery web service under `/dead_drop`
+- `tests/`: unit tests and example EPCIS documents
+- `concept/`, `paper/`: concept documents and the paper ([arXiv:2204.00317](https://arxiv.org/abs/2204.00317))
+- `Dockerfile`, `.github/workflows/`: container image (pushed to `ghcr.io/european-epc-competence-center/epcis-sanitisation`), tests and paper PDF release
 
 ## Background
 
@@ -91,20 +99,35 @@ representation) of `urn:epc:id:pgln:0614141.00000urn:epc:id:gdti:0614141.00002.P
 
 ## Web Service Usage
 
-Start the web service like
+A demo instance runs at
 
+- https://discovery.epcat.de/docs (discovery service)
+- https://discovery.epcat.de/dead_drop/docs (dead drop)
+
+Note that the demo service may wipe its database or be unavailable any time. Do not use it beyond ad hoc testing.
+
+### Run locally
+
+```bash
+docker run -p 8080:8080 -v epcis-sanitisation:/data ghcr.io/european-epc-competence-center/epcis-sanitisation:latest
 ```
-epcis_sanitiser/webservice.py -p 8000
+
+or from source (Python >= 3.12):
+
+```bash
+pip install -r requirements.txt
+uvicorn epcis_sanitiser.webservice:app --port 8080 --reload
 ```
 
-Run with `-h` for usage information.
+Configuration via environment variables:
 
-Instances of those webservices for demo/testing purposes are running at
-
-- https://discovery.epcat.de/docs
-- https://discovery.epcat.de/dead_drop/docs
-
-Note that these demo services may wipe there database or be unavaiable any time. Do not use beyond ad hoc testing.
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATA_DIR` | `.` (`/data` in the image) | Folder of the TinyDB files `db.json` and `dead_drop_db.json` |
+| `HASH_ALGORITHM` | `sha256` | One of `sha256`, `sha3_256`, `sha384`, `sha512` |
+| `DEAD_DROP_URL` | `dead_drop_url` of the config | Dead drop URL put into each sanitised event |
+| `SANITISATION_CONFIG_FILE` | none | JSON file whose top level keys overwrite the default config (see [`config_example.json`](config_example.json)) |
+| `LOG_LEVEL` | `INFO` | Python log level |
 
 ### Example POST an EPCIS event in XML format to be sanitised, hashed and stored in the discovery service
 
@@ -112,7 +135,7 @@ Note that these demo services may wipe there database or be unavaiable any time.
 curl -X 'POST' \
   'https://discovery.epcat.de/sanitise_xml_event/' \
   -H 'accept: application/json' \
-  -H 'Content-Type: application/json' \
+  -H 'Content-Type: application/xml' \
   -d '<?xml version="1.0" ?> <epcis:EPCISDocument xmlns:epcis="urn:epcglobal:epcis:xsd:1"   xmlns:https="https://ns.example.com/epcis"    xmlns:example="https://ns.example.com/epcis" schemaVersion="1.2" creationDate="2020-03-03T13:07:51.709Z">    <EPCISBody>        <EventList>            <ObjectEvent>                <eventTime>2020-03-04T11:00:30.000+01:00</eventTime>                <recordTime>2020-03-04T11:00:30.999+01:00</recordTime>                <eventTimeZoneOffset>+01:00</eventTimeZoneOffset>                <epcList>                    <epc>urn:epc:id:sscc:4012345.0000000333</epc>                    <epc>urn:epc:id:sscc:4012345.0000000111</epc>                    <epc>urn:epc:id:sscc:4012345.0000000222</epc>                </epcList>                <action>OBSERVE</action>                <bizStep>urn:epcglobal:cbv:bizstep:departing</bizStep>                <readPoint>                    <id>urn:epc:id:sgln:4012345.00011.987</id>                </readPoint>                <example:myField1>                    <example:mySubField1>2</example:mySubField1>                    <example:mySubField2>5</example:mySubField2>                </example:myField1>                <https:myField2>0</https:myField2>                <https:myField3>                    <example:mySubField3>3</example:mySubField3>                    <example:mySubField3>1</example:mySubField3>                </https:myField3>            </ObjectEvent>        </EventList>    </EPCISBody></epcis:EPCISDocument>' | jq
 ```
 
@@ -124,13 +147,13 @@ This call will return
     {
       "request_event_data_at": "https://discovery.epcat.de/dead_drop",
       "eventType": "ObjectEvent",
-      "eventId": "ni:///sha-256;8b089483649d983ea03cfc8d6743beba644eb1cfb5bfc654ec8484a98263c901",
+      "eventId": "ni:///sha-256;5d5de35f30332c4e2b0826ec1a5f408e5330e4d5e4c738796ab92a02c138bc44?ver=CBV2.0",
       "eventTime": "2020-03-04T11:00:30.000+01:00",
       "action": "OBSERVE",
       "epcList": [
-        "ni:///sha-256;1ac005312f9635d448b8ccb7a45f8bba8cccd257025aa06cd1f6445f79cb957c",
-        "ni:///sha-256;e855ce4446a9726fed412e6e1f58632666917427ea9ed4b43ac4d7dc67a0f135",
-        "ni:///sha-256;a230ea36d082a729adfb341f4e9cbe48b825c36c9a7bb39e3543b79afe8f874a"
+        "ni:///sha-256;34804e88a82336d9b12fe9ff567bd595a568f4970f187d1f401c51f8d83f8dd2",
+        "ni:///sha-256;5e65e4014b75a47a6daaa3effe01946d49775a0074fce6b05a283b8cede5920c",
+        "ni:///sha-256;99bc6704a0637c7666b98e54f8ba7dbc875d8d32de81a2b32fbf817203ed0e49"
       ],
       "bizStep": "urn:epcglobal:cbv:bizstep:departing"
     }
@@ -138,27 +161,32 @@ This call will return
 }
 ```
 
+Event IDs are computed with the [EPCIS event hash generator](https://github.com/RalphTro/epcis-event-hash-generator)
+(`?ver=CBV2.0`, EPCIS 2.0 canonicalisation as of version 1.9), so they differ from event IDs computed by earlier
+versions of this service, which used pre-release versions of that algorithm. EPC hashes are plain hashes of the (salted)
+EPCs and are not affected.
+
 #### Query
 
-After POSTing the event, the concealed data is publicly avaiable and can be found by querying for the event ID (if
-known)
+After POSTing the event, the concealed data is publicly available and can be found by querying for the event ID (if
+known, the `?ver=` suffix may be omitted)
 
 ```bash
-curl 'https://discovery.epcat.de/event/sha-256;8b089483649d983ea03cfc8d6743beba644eb1cfb5bfc654ec8484a98263c901' | jq
+curl 'https://discovery.epcat.de/event/sha-256;5d5de35f30332c4e2b0826ec1a5f408e5330e4d5e4c738796ab92a02c138bc44' | jq
 ```
 
 or for the hashed EPC (which is the more relevant use case)
 
 ```bash
-curl 'https://discovery.epcat.de/events_for_epc/sha-256;1ac005312f9635d448b8ccb7a45f8bba8cccd257025aa06cd1f6445f79cb957c' | jq
+curl 'https://discovery.epcat.de/events_for_epc/sha-256;34804e88a82336d9b12fe9ff567bd595a568f4970f187d1f401c51f8d83f8dd2' | jq
 ```
 
-Both calls will return the same data as the post together with and any other concealed events matching the query.
+Both calls return the event from the POST together with any other concealed events matching the query.
 
 ### POST an EPCIS event in JSON format
 
 The algorithm presented here is about transforming the data, not about the particular serialization. It works the same
-way for the new (EPCIS 2.0) JSON (-LD) format as for the XML format.
+way for the EPCIS 2.0 JSON(-LD) format as for the XML format.
 
 ```bash
 curl -X 'POST' \
@@ -166,15 +194,17 @@ curl -X 'POST' \
   -H 'accept: application/json' \
   -H 'Content-Type: application/json' \
   -d '{
-  "@context": "https://id.gs1.org/epcis-context.jsonld",
-  "isA": "EPCISDocument",
+  "@context": [
+    "https://ref.gs1.org/standards/epcis/2.0.0/epcis-context.jsonld",
+    {"example": "https://ns.example.com/epcis/"}
+  ],
+  "type": "EPCISDocument",
+  "schemaVersion": "2.0",
   "creationDate": "2020-03-03T13:07:51.709+00:00",
-  "schemaVersion": 1.2,
-  "format": "application/ld+json",
   "epcisBody": {
     "eventList": [
       {
-        "isA": "ObjectEvent",
+        "type": "ObjectEvent",
         "eventTime": "2020-03-04T11:00:30.000+01:00",
         "eventTimeZoneOffset": "+01:00",
         "recordTime": "2020-03-04T11:00:30.999+01:00",
@@ -184,23 +214,11 @@ curl -X 'POST' \
           "urn:epc:id:sscc:4012345.0000000222"
         ],
         "action": "OBSERVE",
-        "bizStep": "urn:epcglobal:cbv:bizstep:departing",
+        "bizStep": "departing",
         "readPoint": {"id": "urn:epc:id:sgln:4012345.00011.987"},
         "example:myField1": {
-          "@xmlns:example": "https://ns.example.com/epcis",
           "example:mySubField1": "2",
           "example:mySubField2": "5"
-        },
-        "example:myField2": {
-          "@xmlns:example": "https://ns.example.com/epcis",
-          "#text": "0"
-        },
-        "example:myField3": {
-          "@xmlns:example": "https://ns.example.com/epcis",
-          "example:mySubField3": [
-            "3",
-            "1"
-          ]
         }
       }
     ]
@@ -210,17 +228,24 @@ curl -X 'POST' \
 
 ## CLI Usage
 
-Run the CLI like
+Sanitise EPCIS documents from files:
 
-```
-epcis_sanitiser/__main__.py tests/events/ReferenceEventHashAlgorithm.xml
+```bash
+python -m epcis_sanitiser tests/events/ReferenceEventHashAlgorithm.xml
 ```
 
 Run with `-h` for usage information.
 
+## Development
+
+```bash
+pip install -r requirements.txt pytest httpx2 flake8
+flake8 . && pytest
+```
+
 ## License
 
-Copyright (c) 2020-2022 GS1 Germany, European EPC Competence Center GmbH (EECC)
+Copyright (c) 2020-2026 GS1 Germany, European EPC Competence Center GmbH (EECC)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the

@@ -1,13 +1,10 @@
-try:
-    from .context import epcis_sanitiser
-except ImportError:
-    from context import epcis_sanitiser  # noqa: F401
+from pathlib import Path
 
 from epcis_sanitiser.__main__ import main
 
-import logging
+EVENTS = Path(__file__).parent / "events"
 
 
-def test_main(caplog):
-    caplog.set_level(logging.DEBUG)
-    main(["events/ReferenceEventHashAlgorithm.xml"])
+def test_main(capsys):
+    main([str(EVENTS / "ReferenceEventHashAlgorithm.xml")])
+    assert "ni:///sha-256;" in capsys.readouterr().out
