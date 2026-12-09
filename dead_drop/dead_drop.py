@@ -1,4 +1,3 @@
-#!/usr/bin/python3
 """
 
 .. module:: dead_drop
@@ -18,31 +17,28 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the LICENSE
 file for details.
 
 """
+import logging
+import os
+from datetime import datetime, timedelta
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
-
 from pydantic import BaseModel
-from typing import Optional, List
-
-import uvicorn
-import argparse
-import sys
-import logging
-
-from tinydb import TinyDB, Query
-
-from datetime import datetime, timedelta
+from tinydb import Query, TinyDB
 
 DEFAULT_LIFETIME_IN_DAYS = 30
 DATE_FORMAT = '%Y-%m-%d %H:%M:%S'
 
-app = FastAPI()
-db = TinyDB('dead_drop_db.json')
+# Served standalone (uvicorn dead_drop.dead_drop:app) or mounted under /dead_drop by epcis_sanitiser.webservice.
+# Endpoints are async on purpose: they run one at a time on the event loop, since TinyDB is not thread safe.
+app = FastAPI(title="EPCIS Sanitisation Dead Drop",
+              description="Public notes board to request resources from an unknown / anonymous party.")
+db = TinyDB(os.path.join(os.environ.get("DATA_DIR", "."), "dead_drop_db.json"))
 
 
 class Adress(BaseModel):
     endpoint: str
-    protocol: Optional[str]
+    protocol: str | None = None
 
     def asdict(self):
         re = {"endpoint": self.endpoint}
@@ -53,7 +49,7 @@ class Adress(BaseModel):
 
 class Authorisation(BaseModel):
     id: str
-    credentials: Optional[dict]
+    credentials: dict | None = None
 
     def asdict(self):
         re = {"id": self.id}
@@ -65,8 +61,8 @@ class Authorisation(BaseModel):
 class Request(BaseModel):
     requesting: str
     recipient: Adress
-    auth: Optional[Authorisation]
-    valid_until: Optional[datetime]
+    auth: Authorisation | None = None
+    valid_until: datetime | None = None
 
     def asdict(self):
         re = {"requesting": self.requesting,
@@ -81,12 +77,12 @@ class Request(BaseModel):
 
 
 @app.get("/", include_in_schema=False)
-def redirect_to_docs():
+async def redirect_to_docs():
     return RedirectResponse("docs")
 
 
 @app.put("/request/")
-def store_request(request: Request) -> str:
+async def store_request(request: Request) -> str:
     if not request.valid_until:
         request.valid_until = datetime.now() + timedelta(days=DEFAULT_LIFETIME_IN_DAYS)
     db.insert(request.asdict())
@@ -94,8 +90,8 @@ def store_request(request: Request) -> str:
 
 
 @app.get("/request/{requesting}")
-def find_request(requesting: str) -> List[Request]:
-    __remove_old_requests()
+async def find_request(requesting: str) -> list[Request]:
+    _remove_old_requests()
     logging.debug("looking for '%s'", requesting)
     matches = db.search(Query().requesting == requesting)
     logging.debug("found %s", matches)
@@ -107,86 +103,15 @@ def find_request(requesting: str) -> List[Request]:
 
 
 @app.get("/request")
-def find_all_requests() -> List[Request]:
+async def find_all_requests() -> list[Request]:
     """Return all requests. Caution: A production implementation might not want
     to offer this functionality as it potentially exposes all requesting parties.
     """
-    __remove_old_requests()
+    _remove_old_requests()
     return db.all()
 
 
-def __remove_old_requests():
+def _remove_old_requests():
     removed = db.remove(Query().valid_until.test(
         lambda valid: datetime.strptime(valid, DATE_FORMAT) < datetime.now()))
     logging.debug("removed old requests: %s", removed)
-
-
-def __command_line_parsing(argv):
-    logger_cfg = {
-        "format":
-            "%(asctime)s %(funcName)s (%(lineno)d) [%(levelname)s]:    %(message)s"
-    }
-
-    parser = argparse.ArgumentParser(
-        description="Run Webservice that facilitates requests to anonymous "
-        + "ressource owners by providing a public notes board.")
-    parser.add_argument(
-        "-l",
-        "--log",
-        help="Set the log level. Default: INFO.",
-        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
-        default="INFO")
-    parser.add_argument(
-        "-H",
-        "--host",
-        help="Hostname to run the webservice.",
-        default="127.0.0.1"
-    )
-    parser.add_argument(
-        "-p",
-        "--port",
-        help="Port to run the webservice.",
-        default="8080"
-    )
-    parser.add_argument(
-        "-r",
-        "--reload",
-        help="Development option: automatically reload if python sources change",
-        action="store_true",
-        default=False)
-    parser.add_argument(
-        "-R",
-        "--root-path",
-        help=" Set the ASGI root_path for applications submounted below a given URL path."
-    )
-
-    args = parser.parse_args(argv)
-
-    logger_cfg["level"] = getattr(logging, args.log)
-    logging.basicConfig(**logger_cfg)
-    logging.debug("Setting log level: %s(%s)", args.log, logger_cfg["level"])
-
-    # print("Log messages above level: {}".format(logger_cfg["level"]))
-
-    return args
-
-
-def main(argv):
-
-    args = vars(__command_line_parsing(argv))
-
-    uvicorn_args = {"host": args["host"],
-                    "port": int(args["port"]),
-                    "log_level": args["log"].lower(),
-                    "reload": args["reload"]
-                    }
-
-    if args["root_path"]:
-        uvicorn_args["root_path"] = args["root_path"]
-
-    uvicorn.run("dead_drop:app", **uvicorn_args)
-
-
-# start uvicorn if run as main
-if __name__ == "__main__":
-    main(sys.argv[1:])

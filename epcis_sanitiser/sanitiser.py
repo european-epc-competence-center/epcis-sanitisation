@@ -18,11 +18,6 @@ file for details.
 
 """
 
-try:
-    from .context import epcis_sanitiser
-except ImportError:
-    from context import epcis_sanitiser  # noqa: F401
-
 import logging
 import hashlib
 
@@ -110,30 +105,26 @@ def _sanitise_event(event, hash, hash_fct, dead_drop_url, config):
                         value, hash_fct, hash_salt)
                 else:
                     sanitised_event[key] = []
-                    for (_, child_val, properties) in children:
+                    for child in children:
+                        child_val, types = _value_and_types(child)
                         sanitised_value = _normalise_hash_and_salt_if_necessary(child_val, hash_fct, hash_salt)
-
-                        # check if the field has a type, if so add it as a query parameter
-                        type_query_params = [type for (name, type, []) in properties if name == 'type']
-                        if type_query_params:
-                            if len(type_query_params) > 1:
-                                logging.warn("More than one type parameter for %s.", child_val)
-                            sanitised_value += '?type=' + "&type=".join(type_query_params)
-
+                        # if the field has a type, add it as a query parameter
+                        if types:
+                            if len(types) > 1:
+                                logging.warning("More than one type parameter for %s.", child_val)
+                            sanitised_value += '?type=' + "&type=".join(types)
                         sanitised_event[key].append(sanitised_value)
 
     return sanitised_event
 
 
-def _extact_field(object, name):
+def _value_and_types(child):
     """
-    Recursively search through a simple python object to find an element
-    with the given name and return it.
+    Return the value and the list of type attributes of a list entry.
+    The hash generator parses typed entries (e.g. bizTransaction, source, destination) into a tuple of
+    sibling elements ((type, value, []), (name, value, [])) and untyped ones (e.g. epc) into (name, value, []).
     """
-    if object[0] == name:
-        return object
-    for child in object[2]:
-        extracted = _extact_field(child, name)
-        if extracted:
-            return extracted
-    return None
+    if isinstance(child[0], tuple):
+        types = [value for (name, value, _) in child if name == 'type']
+        return next(value for (name, value, _) in child if name != 'type'), types
+    return child[1], []

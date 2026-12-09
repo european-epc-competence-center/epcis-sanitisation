@@ -19,12 +19,7 @@ file for details.
 
 """
 
-try:
-    from .context import epcis_sanitiser
-except ImportError:
-    from context import epcis_sanitiser  # noqa: F401
-
-from epcis_sanitiser import sanitiser
+from epcis_sanitiser import DEFAULT_CONFIG, sanitiser
 
 
 import argparse
@@ -110,7 +105,7 @@ def main(argv):
         logging.debug(
             "\n\nEvents contained in '{}':\n{}".format(filename, events))
 
-        config = epcis_sanitiser.DEFAULT_CONFIG
+        config = DEFAULT_CONFIG
 
         if args.sanitisation_config_file:
             with open(args.sanitisation_config_file, 'r') as file:
@@ -120,13 +115,12 @@ def main(argv):
         sanitised_events = sanitiser.sanitise_events(
             events=events, hashalg=args.algorithm, dead_drop_url=args.dead_drop_url, config=config)
 
+        output = json.dumps(sanitised_events, indent=2) + "\n"
         if args.batch:
             with open(os.path.splitext(filename)[0] + '.sanitised.json', 'w') as outfile:
-                outfile.write("\n".join([str(event) for event in sanitised_events]) + "\n")
+                outfile.write(output)
         else:
-            print("\n[\n")
-            print(",\n".join([str(event).replace("'", '"') for event in sanitised_events]))
-            print("\n]\n")
+            print(output)
 
 
 # goto main if script is run as entrypoint
