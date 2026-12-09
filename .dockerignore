@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!epcis_sanitiser
+!dead_drop
+**/__pycache__
+**/*db.json
