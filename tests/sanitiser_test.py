@@ -34,8 +34,6 @@ def test_sanitisation(caplog):
         ])
     ])
 
-    hash_fct = sanitiser._hash_alg_to_fct()
-
     expected = {
         'eventType': 'ObjectEvent',
         'eventId': hash_generator.epcis_hashes_from_events(events)[0],

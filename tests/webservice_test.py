@@ -1,3 +1,4 @@
+import hashlib
 import importlib
 
 import pytest
@@ -47,15 +48,40 @@ def test_dead_drop_is_mounted(client):
     assert client.get("/dead_drop/request/nobody").status_code == 404
 
 
+def _json_document(**event):
+    return {"@context": ["https://ref.gs1.org/standards/epcis/2.0.0/epcis-context.jsonld"],
+            "type": "EPCISDocument", "schemaVersion": "2.0", "creationDate": "2020-03-03T13:07:51.709Z",
+            "epcisBody": {"eventList": [{
+                "type": "ObjectEvent", "eventTime": "2020-03-04T11:00:30.000+01:00",
+                "eventTimeZoneOffset": "+01:00", "action": "OBSERVE", **event}]}}
+
+
+def _sha256(value):
+    return "ni:///sha-256;" + hashlib.sha256(value.encode()).hexdigest()
+
+
 def test_sanitise_json(client):
-    document = {"type": "EPCISDocument", "schemaVersion": "2.0", "creationDate": "2020-03-03T13:07:51.709Z",
-                "epcisBody": {"eventList": [{
-                    "type": "ObjectEvent", "eventTime": "2020-03-04T11:00:30.000+01:00",
-                    "eventTimeZoneOffset": "+01:00", "action": "OBSERVE",
-                    "epcList": ["urn:epc:id:sscc:4012345.0000000111"],
-                    "bizTransactionList": [{"type": "po", "bizTransaction": "urn:epc:id:gdti:0614141.00002.PO-123"}]}]}}
+    document = _json_document(epcList=["urn:epc:id:sscc:4012345.0000000111"], bizTransactionList=[
+        {"type": "po", "bizTransaction": "urn:epc:id:gdti:0614141.00002.PO-123"}])
     event = client.post("/sanitise_json_event/", json=document).json()["sanitised_events"][0]
     assert event["eventType"] == "ObjectEvent"
-    assert event["epcList"] == [
-        "ni:///sha-256;34804e88a82336d9b12fe9ff567bd595a568f4970f187d1f401c51f8d83f8dd2"]  # sha256 of the EPC
-    assert event["bizTransactionList"][0].endswith("?type=po")
+    assert event["epcList"] == [_sha256("urn:epc:id:sscc:4012345.0000000111")]
+    assert event["bizTransactionList"][0].endswith("?type=https://ref.gs1.org/cbv/BTT-po")  # bundled GS1 context
+
+
+def test_quantity_list_hashes_epc_class(client):
+    epc_class = "urn:epc:class:lgtin:4012345.012345.998877"
+    document = _json_document(epcList=[], quantityList=[{"epcClass": epc_class, "quantity": 200, "uom": "KGM"}])
+    event = client.post("/sanitise_json_event/", json=document).json()["sanitised_events"][0]
+    assert event["quantityList"] == [_sha256(epc_class)]
+    assert "epcList" not in event  # empty lists are left out instead of hashing ''
+    assert client.get("/events_for_epc/" + _sha256(epc_class).removeprefix("ni:///")).json() == [event]
+    assert client.get("/events_for_epc/" + _sha256("").removeprefix("ni:///")).status_code == 404
+
+
+def test_remote_jsonld_context_is_refused(client, monkeypatch):
+    fetched = []
+    monkeypatch.setattr("requests.Session.get", lambda session, url, **kwargs: fetched.append(url))
+    document = {**_json_document(epcList=[]), "@context": "http://169.254.169.254/latest/meta-data"}
+    assert client.post("/sanitise_json_event/", json=document).status_code == 400
+    assert not fetched

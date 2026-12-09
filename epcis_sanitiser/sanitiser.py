@@ -25,31 +25,17 @@ from epcis_event_hash_generator import hash_generator
 from epcis_sanitiser import DEFAULT_CONFIG
 
 
-def _hash_alg_to_fct(hashalg='sha256'):
-    """
-    Convert the hashalg string that specifies the hashing algorithm to be used into
-    the corresponding str -> str function that produces the named identifier
-    """
-    if hashalg == 'sha256':
-        def hash_fct(x):
-            return 'ni:///sha-256;' + \
-                hashlib.sha256(x.encode('utf-8')).hexdigest()
-    elif hashalg == 'sha3_256':
-        def hash_fct(x):
-            return 'ni:///sha3_256;' + \
-                hashlib.sha3_256(x.encode('utf-8')).hexdigest()
-    elif hashalg == 'sha384':
-        def hash_fct(x):
-            return 'ni:///sha-384;' + \
-                hashlib.sha384(x.encode('utf-8')).hexdigest()
-    elif hashalg == 'sha512':
-        def hash_fct(x):
-            return 'ni:///sha-512;' + \
-                hashlib.sha512(x.encode('utf-8')).hexdigest()
-    else:
-        raise ValueError("Unsupported Hashing Algorithm: " + hashalg)
+# supported hashing algorithms (hashlib name) -> algorithm name in the named information (ni) URI
+HASH_ALGORITHMS = {"sha256": "sha-256", "sha3_256": "sha3_256", "sha384": "sha-384", "sha512": "sha-512"}
 
-    return hash_fct
+
+def hash_function(hashalg='sha256'):
+    """
+    Return the str -> str function that hashes with the given algorithm and produces the named identifier.
+    """
+    if hashalg not in HASH_ALGORITHMS:
+        raise ValueError("Unsupported Hashing Algorithm: " + hashalg)
+    return lambda x: "ni:///{};{}".format(HASH_ALGORITHMS[hashalg], hashlib.new(hashalg, x.encode('utf-8')).hexdigest())
 
 
 def sanitise_events(events, dead_drop_url, hashalg='sha256', config=DEFAULT_CONFIG):
@@ -61,7 +47,7 @@ def sanitise_events(events, dead_drop_url, hashalg='sha256', config=DEFAULT_CONF
 
     hashes = hash_generator.epcis_hashes_from_events(events, hashalg)
 
-    hash_fct = _hash_alg_to_fct(hashalg)
+    hash_fct = hash_function(hashalg)
 
     if not dead_drop_url:
         dead_drop_url = config["dead_drop_url"]
@@ -97,23 +83,23 @@ def _sanitise_event(event, hash, hash_fct, dead_drop_url, config):
             sanitised_event[field] = _normalise_hash_and_salt_if_necessary(event[0], hash_fct, hash_salt)
             continue
 
-        # handling of all other keys
+        # handling of all other keys (empty fields, e.g. an empty epcList, are left out)
         for key, value, children in event[2]:
-            if key == field:
-                if not children:
-                    sanitised_event[key] = _normalise_hash_and_salt_if_necessary(
-                        value, hash_fct, hash_salt)
-                else:
-                    sanitised_event[key] = []
-                    for child in children:
-                        child_val, types = _value_and_types(child)
-                        sanitised_value = _normalise_hash_and_salt_if_necessary(child_val, hash_fct, hash_salt)
-                        # if the field has a type, add it as a query parameter
-                        if types:
-                            if len(types) > 1:
-                                logging.warning("More than one type parameter for %s.", child_val)
-                            sanitised_value += '?type=' + "&type=".join(types)
-                        sanitised_event[key].append(sanitised_value)
+            if key != field or not (value or children):
+                continue
+            if not children:
+                sanitised_event[key] = _normalise_hash_and_salt_if_necessary(value, hash_fct, hash_salt)
+                continue
+            sanitised_event[key] = []
+            for child in children:
+                child_val, types = _value_and_types(child)
+                sanitised_value = _normalise_hash_and_salt_if_necessary(child_val, hash_fct, hash_salt)
+                # if the field has a type, add it as a query parameter
+                if types:
+                    if len(types) > 1:
+                        logging.warning("More than one type parameter for %s.", child_val)
+                    sanitised_value += '?type=' + "&type=".join(types)
+                sanitised_event[key].append(sanitised_value)
 
     return sanitised_event
 
@@ -122,9 +108,13 @@ def _value_and_types(child):
     """
     Return the value and the list of type attributes of a list entry.
     The hash generator parses typed entries (e.g. bizTransaction, source, destination) into a tuple of
-    sibling elements ((type, value, []), (name, value, [])) and untyped ones (e.g. epc) into (name, value, []).
+    sibling elements ((type, value, []), (name, value, [])), quantity elements into
+    (quantityElement, '', [(epcClass, value, []), (quantity, ...), (uom, ...)]) and plain ones (e.g. epc)
+    into (name, value, []). Of a quantity element only the epcClass is used: quantity and uom are not disclosed.
     """
     if isinstance(child[0], tuple):
         types = [value for (name, value, _) in child if name == 'type']
         return next(value for (name, value, _) in child if name != 'type'), types
+    if child[0] == 'quantityElement':
+        return next(value for (name, value, _) in child[2] if name == 'epcClass'), []
     return child[1], []

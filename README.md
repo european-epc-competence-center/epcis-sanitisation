@@ -188,6 +188,10 @@ Both calls return the event from the POST together with any other concealed even
 The algorithm presented here is about transforming the data, not about the particular serialization. It works the same
 way for the EPCIS 2.0 JSON(-LD) format as for the XML format.
 
+The web service only resolves the standard EPCIS JSON-LD context
+(`https://ref.gs1.org/standards/epcis/2.0.0/epcis-context.jsonld`), from a local copy. Inline contexts (like the
+`example` prefix below) work as well, documents referencing any other remote context are rejected with `400`.
+
 ```bash
 curl -X 'POST' \
   'https://discovery.epcat.de/sanitise_json_event/' \

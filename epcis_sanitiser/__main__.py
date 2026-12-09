@@ -19,7 +19,7 @@ file for details.
 
 """
 
-from epcis_sanitiser import DEFAULT_CONFIG, sanitiser
+from epcis_sanitiser import load_config, sanitiser
 
 
 import argparse
@@ -43,7 +43,7 @@ def __command_line_parsing(argv):
         "-a",
         "--algorithm",
         help="Hashing algorithm to use.",
-        choices=["sha256", "sha3_256", "sha384", "sha512"],
+        choices=sanitiser.HASH_ALGORITHMS,
         default="sha256")
     parser.add_argument(
         "-l",
@@ -99,18 +99,13 @@ def main(argv):
     # Never log anything before calling logging.basicConfig !
     logging.debug("Running cli tool with arguments %s", argv)
 
+    config = load_config(args.sanitisation_config_file)
+
     for filename in args.file:
         events = events_from_file_reader.event_list_from_file(filename)
 
         logging.debug(
             "\n\nEvents contained in '{}':\n{}".format(filename, events))
-
-        config = DEFAULT_CONFIG
-
-        if args.sanitisation_config_file:
-            with open(args.sanitisation_config_file, 'r') as file:
-                data = file.read()
-            config = json.loads(data)
 
         sanitised_events = sanitiser.sanitise_events(
             events=events, hashalg=args.algorithm, dead_drop_url=args.dead_drop_url, config=config)
@@ -120,7 +115,7 @@ def main(argv):
             with open(os.path.splitext(filename)[0] + '.sanitised.json', 'w') as outfile:
                 outfile.write(output)
         else:
-            print(output)
+            print(output, end="")
 
 
 # goto main if script is run as entrypoint

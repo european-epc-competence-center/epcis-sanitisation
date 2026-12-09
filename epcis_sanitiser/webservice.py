@@ -18,17 +18,19 @@ file for details.
 
 """
 
-import json
 import logging
 import os
 
 from epcis_event_hash_generator import json_to_py, xml_to_py
+from epcis_event_hash_generator.file_document_loader import file_document_loader
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from pyld import jsonld
+from pyld.jsonld import JsonLdError
 from tinydb import TinyDB
 
 from dead_drop.dead_drop import app as dead_drop_app
-from epcis_sanitiser import DEFAULT_CONFIG, sanitiser
+from epcis_sanitiser import load_config, sanitiser
 
 # Configuration via environment variables (see README)
 DATA_DIR = os.environ.get("DATA_DIR", ".")
@@ -40,18 +42,26 @@ LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
 EPC_LIST_FIELDS = ("epcList", "inputEPCList", "outputEPCList", "childEPCs",
                    "quantityList", "childQuantityList", "inputQuantityList", "outputQuantityList")
 
+# JSON-LD contexts that may be referenced by posted documents. The hash generator ships them, so they are resolved
+# offline. Any other remote context is refused: fetching it would let clients make the server send requests (SSRF)
+# and block the event loop while waiting for the response.
+ALLOWED_JSONLD_CONTEXTS = frozenset({
+    "https://ref.gs1.org/standards/epcis/2.0.0/epcis-context.jsonld",
+    "https://gs1.github.io/EPCIS/epcis-context.jsonld",
+})
+_load_bundled_context = file_document_loader(timeout=10)
 
-def _load_config(path):
-    """Default config, with the top level keys given in the JSON file at path (if any) overwritten."""
-    if not path:
-        return DEFAULT_CONFIG
-    with open(path, 'r') as file:
-        return {**DEFAULT_CONFIG, **json.load(file)}
+
+def _load_allowed_context(url, options=None):
+    if url not in ALLOWED_JSONLD_CONTEXTS:
+        raise JsonLdError("Remote JSON-LD context {} is not supported".format(url), "jsonld.LoadDocumentError")
+    return _load_bundled_context(url, options or {})
 
 
 logging.basicConfig(level=LOG_LEVEL, format="%(asctime)s %(funcName)s (%(lineno)d) [%(levelname)s]: %(message)s")
-sanitiser._hash_alg_to_fct(HASH_ALGORITHM)  # fail at startup on an unsupported algorithm
-CONFIG = _load_config(os.environ.get("SANITISATION_CONFIG_FILE"))
+sanitiser.hash_function(HASH_ALGORITHM)  # fail at startup on an unsupported algorithm
+jsonld.set_document_loader(_load_allowed_context)
+CONFIG = load_config(os.environ.get("SANITISATION_CONFIG_FILE"))
 db = TinyDB(os.path.join(DATA_DIR, "db.json"))
 
 app = FastAPI(
@@ -120,7 +130,11 @@ async def sanitise_and_store_json_event(json_events: dict = Body(...)):
     Post an epcis event in JSON format to store a sanitised version.
     """
     logging.debug("Sanitising JSON events %s", json_events)
-    return _sanitise_and_store_events(json_to_py.event_list_from_epcis_document_json(json_events))
+    try:
+        events = json_to_py.event_list_from_epcis_document_json(json_events)
+    except JsonLdError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return _sanitise_and_store_events(events)
 
 
 @app.post("/sanitise_xml_event/", openapi_extra={"requestBody": {
